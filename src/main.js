@@ -181,7 +181,7 @@ function bind() {
     if(a==='add-nutrient'){modal={type:'nutrient'};render();}
     if(a==='adjust'){const q=state.active.entries.filter(x=>x.foodId===id).reduce((n,x)=>n+num(x.qty),0);modal={type:'adjust',foodId:id,qty:q};render();}
     if(a==='reset'){if(confirm('Clear today’s unsaved food entries? Saved days will not be affected.')){state.active.entries=[];save();render();}}
-    if(a==='finish'){if(!state.active.entries.length)return;if(!confirm('Save today’s totals and start a fresh day?'))return;state.days[state.active.date]=snapshot(state.active);state.active={date:state.active.date,entries:[]};save();showToast('Day saved to your history');render();}
+    if(a==='finish'){if(!state.active.entries.length)return;if(!confirm('Save today’s totals and start a fresh day?'))return;const prior=state.days[state.active.date];const combined=[...(prior?.entries||[]),...state.active.entries];state.days[state.active.date]=snapshot({date:state.active.date,entries:combined});state.active={date:state.active.date,entries:[]};save();showToast('Day saved to your history');render();}
     if(a==='settings'){modal={type:'settings'};render();}
     if(a==='close-modal'){if(e.target===b||b.classList.contains('mini-icon')||b.classList.contains('secondary-btn')){modal=null;render();}}
     if(a==='select-day'){selectedDay=b.dataset.day;render();}

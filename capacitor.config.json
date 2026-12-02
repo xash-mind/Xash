@@ -1,0 +1,8 @@
+{
+  "appId": "co.mind.dailyfuel",
+  "appName": "Daily Fuel",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

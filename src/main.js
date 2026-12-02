@@ -1,203 +1,24 @@
 import './style.css';
-
-const STORE = 'daily-fuel-v1';
-const BASE_NUTRIENTS = [
-  { id: 'calories', name: 'Calories', unit: 'kcal', required: true },
-  { id: 'protein', name: 'Protein', unit: 'g', required: true },
-  { id: 'carbs', name: 'Carbohydrates', unit: 'g' },
-  { id: 'fat', name: 'Fat', unit: 'g' },
-  { id: 'fibre', name: 'Fibre', unit: 'g' }
-];
-const todayKey = () => {
-  const d = new Date();
-  return [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-');
-};
-const uid = () => crypto.randomUUID ? crypto.randomUUID() : String(Date.now()+Math.random());
-const esc = (s='') => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const num = v => Number.isFinite(Number(v)) ? Number(v) : 0;
-const fmt = n => Number(n || 0).toLocaleString(undefined,{maximumFractionDigits:1});
-const blank = () => ({foods:[], nutrients:BASE_NUTRIENTS.map(x=>({...x})), days:{}, active:{date:todayKey(),entries:[]}});
-function load() {
-  try {
-    const x = JSON.parse(localStorage.getItem(STORE));
-    return x && Array.isArray(x.foods) && x.days && x.active ? {...blank(),...x} : blank();
-  } catch { return blank(); }
-}
-let state = load();
-let tab = 'today';
-let modal = null;
-let selectedDay = null;
-let search = '';
-let toastTimer;
-function save() { localStorage.setItem(STORE,JSON.stringify(state)); }
-function ensureToday() {
-  const key=todayKey();
-  if(state.active.date!==key) {
-    if(state.active.entries.length) state.days[state.active.date] = snapshot(state.active);
-    state.active={date:key,entries:[]}; save();
-  }
-}
-function snapshot(active) {
-  const totals = totalsFor(active.entries);
-  return {date:active.date,entries:active.entries.map(e=>({...e})),totals,savedAt:new Date().toISOString()};
-}
-function totalsFor(entries) {
-  const out={};
-  for(const n of state.nutrients) out[n.id]=0;
-  for(const e of entries) {
-    const food=state.foods.find(f=>f.id===e.foodId);
-    if(!food) continue;
-    for(const n of state.nutrients) out[n.id]=(out[n.id]||0)+num(food.values?.[n.id])*num(e.qty);
-  }
-  return out;
-}
-function iconFor(name) {
-  const s=name.toLowerCase();
-  if(/egg/.test(s)) return '🥚';
-  if(/rice/.test(s)) return '🍚';
-  if(/chana|pea|bean|soya|soy/.test(s)) return '🫘';
-  if(/milk|curd|yog|paneer/.test(s)) return '🥛';
-  if(/chicken|mutton|fish|meat/.test(s)) return '🍗';
-  if(/peanut|almond|nut/.test(s)) return '🥜';
-  if(/protein|creatine|gain/.test(s)) return '🥤';
-  if(/banana|fruit/.test(s)) return '🍌';
-  return '🍽️';
-}
-function dateLabel(key,opts={weekday:'short',month:'short',day:'numeric'}) {
-  const [y,m,d]=key.split('-').map(Number);
-  return new Date(y,m-1,d).toLocaleDateString(undefined,opts);
-}
-function showToast(message) {
-  const el=document.querySelector('#toast');
-  if(!el) return;
-  el.textContent=message; el.classList.add('show');
-  clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.classList.remove('show'),2100);
-}
-function render() {
-  ensureToday();
-  const app=document.querySelector('#app');
-  const totals=totalsFor(state.active.entries);
-  const protein=totals.protein||0, calories=totals.calories||0;
-  app.innerHTML=`
-    <header class="topbar">
-      <div class="brand"><div class="brand-mark">df</div><div><div class="brand-name">daily fuel</div><div class="brand-sub">YOUR PERSONAL NUTRITION LOG</div></div></div>
-      <button class="icon-btn" data-action="settings" aria-label="Settings">⋯</button>
-    </header>
-    <main>
-      ${tab==='today'?todayView(totals,protein,calories):tab==='library'?libraryView():historyView()}
-    </main>
-    <nav class="bottom-nav">
-      <button class="nav-item ${tab==='today'?'active':''}" data-tab="today"><span>◷</span><small>Today</small></button>
-      <button class="nav-item ${tab==='library'?'active':''}" data-tab="library"><span>▦</span><small>Library</small></button>
-      <button class="nav-item ${tab==='history'?'active':''}" data-tab="history"><span>▥</span><small>History</small></button>
-    </nav>
-    <div id="toast" class="toast" role="status"></div>
-    ${modal?modalView():''}
-  `;
-  bind();
-}
-function todayView(t,p,c) {
-  const target=state.settings?.proteinTarget||100;
-  const pct=Math.min(100,Math.round(p/target*100));
-  const entries=state.active.entries;
-  const grouped=[];
-  for(const e of entries) {
-    const f=state.foods.find(x=>x.id===e.foodId);
-    if(!f) continue;
-    let row=grouped.find(x=>x.foodId===e.foodId);
-    if(!row) {row={foodId:e.foodId,name:f.name,qty:0,values:f.values};grouped.push(row);}
-    row.qty+=num(e.qty);
-  }
-  return `
-    <section class="page-head"><div><p class="eyebrow">${dateLabel(todayKey(),{weekday:'long',month:'long',day:'numeric'})}</p><h1>Today's intake<span class="period">.</span></h1><p class="muted">A little progress, one meal at a time.</p></div><div class="date-chip">TODAY</div></section>
-    <section class="summary-card">
-      <div class="summary-top"><div><span class="label-light">PROTEIN CONSUMED</span><div class="protein-number">${fmt(p)}<span>g</span></div></div><div class="ring" style="--progress:${pct*3.6}deg"><div class="ring-inner"><strong>${pct}%</strong><small>of goal</small></div></div></div>
-      <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
-      <div class="summary-bottom"><span>${fmt(Math.max(0,target-p))} g to your ${target} g goal</span><span>${fmt(c)} kcal</span></div>
-    </section>
-    <section class="section-block">
-      <div class="section-title"><div><h2>Quick add</h2><p class="muted">Tap a food to log one serving</p></div><button class="text-action" data-action="go-library">Manage library ↗</button></div>
-      ${state.foods.length?'<div class="food-grid">'+state.foods.map(foodTile).join('')+'</div>':emptyState('Your library is empty','Add the foods and supplements you use most often.','Add your first item','add-food')}
-    </section>
-    <section class="section-block log-section">
-      <div class="section-title"><div><h2>Today's log</h2><p class="muted">${entries.length} serving entries</p></div>${entries.length?'<button class="text-action" data-action="reset">Reset day</button>':''}</div>
-      ${grouped.length?'<div class="log-list">'+grouped.map(g=>`
-        <div class="log-row"><div class="food-emoji">${iconFor(g.name)}</div><div class="log-info"><strong>${esc(g.name)}</strong><small>${fmt(g.qty)} × serving</small></div><div class="log-numbers"><strong>${fmt(num(g.values.protein)*g.qty)} g</strong><small>${fmt(num(g.values.calories)*g.qty)} kcal</small></div><button class="qty-btn" data-action="adjust" data-id="${g.foodId}" aria-label="Adjust ${esc(g.name)}">±</button></div>`).join('')+'</div>':emptyState('Nothing logged yet','Your quick-add foods will appear here when you tap them.')}
-    </section>
-    <section class="nutrient-section"><div class="section-title"><div><h2>Nutrient totals</h2><p class="muted">Everything logged today</p></div></div><div class="nutrient-grid">${state.nutrients.map(n=>`<div class="nutrient-tile"><span>${esc(n.name)}</span><strong>${fmt(t[n.id]||0)}<small> ${esc(n.unit)}</small></strong></div>`).join('')}</div></section>
-    <button class="finish-btn" data-action="finish" ${entries.length?'':'disabled'}><span>Finish day</span><span>Save daily record ↗</span></button>
-  `;
-}
-function foodTile(f) {
-  const qty=state.active.entries.filter(e=>e.foodId===f.id).reduce((a,e)=>a+num(e.qty),0);
-  return `<button class="food-tile ${qty?'has-qty':''}" data-action="add" data-id="${f.id}"><span class="tile-emoji">${iconFor(f.name)}</span><span class="tile-copy"><strong>${esc(f.name)}</strong><small>${fmt(f.values.protein||0)}g protein · ${fmt(f.values.calories||0)} kcal</small></span><span class="add-circle">${qty?fmt(qty):'+'}</span></button>`;
-}
-function libraryView() {
-  const foods=state.foods.filter(f=>f.name.toLowerCase().includes(search.toLowerCase()));
-  return `
-    <section class="page-head"><div><p class="eyebrow">YOUR PERSONAL DATABASE</p><h1>Food library<span class="period">.</span></h1><p class="muted">Your regular foods, ready in one tap.</p></div></section>
-    <div class="library-actions"><button class="primary-btn" data-action="add-food">＋ Add item</button><button class="secondary-btn" data-action="add-nutrient">＋ Add nutrient</button></div>
-    <label class="search-box"><span>⌕</span><input id="food-search" placeholder="Search your foods..." value="${esc(search)}"></label>
-    <div class="library-list">${foods.length?foods.map(f=>`<div class="library-row"><div class="food-emoji large">${iconFor(f.name)}</div><div class="log-info"><strong>${esc(f.name)}</strong><small>1 ${esc(f.servingUnit)} · ${fmt(f.values.protein||0)}g protein · ${fmt(f.values.calories||0)} kcal</small></div><button class="mini-icon" data-action="edit-food" data-id="${f.id}">✎</button><button class="mini-icon danger" data-action="delete-food" data-id="${f.id}">×</button></div>`).join(''):'<div class="empty-card"><div class="empty-icon">⌕</div><strong>No foods found</strong><p>Try another search or add a new item.</p></div>'}</div>
-    <div class="hint-card"><span>✳</span><p><strong>Keep it personal.</strong> Add the foods you actually eat, with the serving size and nutrition values from your own labels or measurements.</p></div>
-  `;
-}
-function historyView() {
-  const dates=Array.from({length:7},(_,i)=>{const d=new Date();d.setDate(d.getDate()-6+i);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');});
-  const records=dates.map(d=>state.days[d]||(state.active.date===d&&state.active.entries.length?snapshot(state.active):null));
-  const max=Math.max(100,...records.map(r=>r?.totals?.protein||0));
-  const avg=records.filter(Boolean).length?records.reduce((a,r)=>a+(r?.totals?.protein||0),0)/records.filter(Boolean).length:0;
-  const current=selectedDay?state.days[selectedDay]||(state.active.date===selectedDay?snapshot(state.active):null):null;
-  return `
-    <section class="page-head"><div><p class="eyebrow">YOUR CONSISTENCY, AT A GLANCE</p><h1>History<span class="period">.</span></h1><p class="muted">Small steps add up over time.</p></div></section>
-    <section class="history-card"><div class="section-title"><div><h2>Protein this week</h2><p class="muted">Last 7 days · grams</p></div><span class="trend-icon">↗</span></div><div class="chart">${dates.map((d,i)=>{const val=records[i]?.totals?.protein||0;return `<button class="chart-col ${selectedDay===d?'selected':''}" data-action="select-day" data-day="${d}"><div class="bar-wrap"><div class="bar-value">${val?fmt(val):''}</div><div class="bar" style="height:${val?Math.max(5,val/max*100):3}%"></div></div><small>${dateLabel(d,{weekday:'short'})}</small></button>`;}).join('')}</div><div class="avg-row"><div><span class="muted">Daily average</span><strong>${fmt(avg)} <small>g protein</small></strong></div><div><span class="muted">Days recorded</span><strong>${records.filter(Boolean).length} <small>/ 7</small></strong></div></div></section>
-    <section class="section-block"><div class="section-title"><div><h2>Daily records</h2><p class="muted">Select a day to inspect what you ate.</p></div></div><div class="record-list">${records.map((r,i)=>`<button class="record-row ${selectedDay===dates[i]?'chosen':''}" data-action="select-day" data-day="${dates[i]}"><div class="record-date"><strong>${dateLabel(dates[i],{weekday:'short'})}</strong><small>${dateLabel(dates[i],{month:'short',day:'numeric'})}</small></div><div class="record-value"><strong>${r?fmt(r.totals.protein||0)+' g':'—'}</strong><small>${r?fmt(r.totals.calories||0)+' kcal':'Not logged'}</small></div><span class="chevron">›</span></button>`).join('')}</div></section>
-    ${current?'<section class="history-card selected-record"><div class="section-title"><div><h2>'+dateLabel(selectedDay,{weekday:'long',month:'long',day:'numeric'})+'</h2><p class="muted">Saved food entries</p></div><button class="mini-icon" data-action="clear-selection">×</button></div>'+(current.entries.length?current.entries.map(e=>{const f=state.foods.find(x=>x.id===e.foodId);return f?'<div class="record-food"><span>'+iconFor(f.name)+' '+esc(f.name)+'</span><strong>'+fmt(e.qty)+' ×</strong></div>':''}).join(''):'<p class="muted">No entries saved for this day.</p>')+'<div class="record-total">Protein <strong>'+fmt(current.totals.protein||0)+' g</strong></div></section>':''}
-  `;
-}
-function emptyState(title,desc,action,kind) {
-  return `<div class="empty-card"><div class="empty-icon">＋</div><strong>${title}</strong><p>${desc}</p>${action?'<button class="text-action" data-action="'+kind+'">'+action+' ↗</button>':''}</div>`;
-}
-function modalView() {
-  if(modal.type==='food') {
-    const f=modal.food||{name:'',servingAmount:'1',servingUnit:'serving',values:{}};
-    return `<div class="modal-backdrop" data-action="close-modal"><section class="modal" role="dialog" aria-modal="true" aria-label="Food details"><div class="modal-handle"></div><div class="modal-head"><div><p class="eyebrow">${modal.food?'EDIT FOOD':'NEW LIBRARY ITEM'}</p><h2>${modal.food?'Edit food':'Add a food'}</h2></div><button class="mini-icon" data-action="close-modal">×</button></div><form id="food-form"><label class="field-label">Food name<input name="name" required maxlength="50" placeholder="e.g. Boiled egg" value="${esc(f.name)}"></label><div class="field-pair"><label class="field-label">Serving amount<input name="servingAmount" type="number" min="0.01" step="any" required value="${esc(f.servingAmount)}"></label><label class="field-label">Serving unit<input name="servingUnit" required maxlength="20" placeholder="piece, g, scoop..." value="${esc(f.servingUnit)}"></label></div><div class="field-label nutrient-label">NUTRITION PER SERVING</div><div class="form-nutrients">${state.nutrients.map(n=>`<label class="field-label">${esc(n.name)} <small>${esc(n.unit)}</small><input name="nutrient-${n.id}" type="number" min="0" step="any" placeholder="0" value="${f.values[n.id]??''}" ${n.required?'required':''}></label>`).join('')}</div><div class="modal-actions"><button type="button" class="secondary-btn" data-action="close-modal">Cancel</button><button type="submit" class="primary-btn">Save item</button></div></form></section></div>`;
-  }
-  if(modal.type==='nutrient') return `<div class="modal-backdrop" data-action="close-modal"><section class="modal" role="dialog" aria-modal="true"><div class="modal-handle"></div><div class="modal-head"><div><p class="eyebrow">CUSTOMISE YOUR TRACKER</p><h2>Add a nutrient</h2></div><button class="mini-icon" data-action="close-modal">×</button></div><form id="nutrient-form"><label class="field-label">Nutrient name<input name="name" required maxlength="30" placeholder="e.g. Sodium"></label><label class="field-label">Unit<input name="unit" required maxlength="10" placeholder="mg, g, IU..."></label><div class="modal-actions"><button type="button" class="secondary-btn" data-action="close-modal">Cancel</button><button type="submit" class="primary-btn">Add nutrient</button></div></form></section></div>`;
-  if(modal.type==='adjust') return `<div class="modal-backdrop" data-action="close-modal"><section class="modal compact" role="dialog" aria-modal="true"><div class="modal-handle"></div><div class="modal-head"><div><p class="eyebrow">DAILY QUANTITY</p><h2>Adjust serving count</h2></div><button class="mini-icon" data-action="close-modal">×</button></div><form id="adjust-form"><label class="field-label">Number of servings<input name="qty" type="number" min="0" step="any" value="${modal.qty}" required></label><div class="modal-actions"><button type="button" class="secondary-btn" data-action="close-modal">Cancel</button><button type="submit" class="primary-btn">Update</button></div></form></section></div>`;
-  if(modal.type==='settings') return `<div class="modal-backdrop" data-action="close-modal"><section class="modal compact" role="dialog" aria-modal="true"><div class="modal-handle"></div><div class="modal-head"><div><p class="eyebrow">YOUR DAILY TARGET</p><h2>Settings</h2></div><button class="mini-icon" data-action="close-modal">×</button></div><form id="settings-form"><label class="field-label">Protein goal (g)<input name="proteinTarget" type="number" min="1" max="500" value="${state.settings?.proteinTarget||100}" required></label><p class="muted small">Your food library and daily history are stored on this device.</p><div class="modal-actions"><button type="button" class="secondary-btn" data-action="close-modal">Close</button><button type="submit" class="primary-btn">Save target</button></div></form></section></div>`;
-  return '';
-}
-function bind() {
-  document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>{tab=b.dataset.tab;render();}));
-  document.querySelectorAll('[data-action]').forEach(b=>b.addEventListener('click',e=>{
-    const a=b.dataset.action,id=b.dataset.id;
-    if(a==='add'){const f=state.foods.find(x=>x.id===id);if(f){state.active.entries.push({id:uid(),foodId:id,qty:1});save();render();}}
-    if(a==='go-library'){tab='library';render();}
-    if(a==='add-food'){modal={type:'food'};render();}
-    if(a==='edit-food'){modal={type:'food',food:state.foods.find(x=>x.id===id)};render();}
-    if(a==='delete-food'){if(confirm('Delete this food from your library? Past saved totals will remain unchanged.')){state.foods=state.foods.filter(x=>x.id!==id);save();render();}}
-    if(a==='add-nutrient'){modal={type:'nutrient'};render();}
-    if(a==='adjust'){const q=state.active.entries.filter(x=>x.foodId===id).reduce((n,x)=>n+num(x.qty),0);modal={type:'adjust',foodId:id,qty:q};render();}
-    if(a==='reset'){if(confirm('Clear today’s unsaved food entries? Saved days will not be affected.')){state.active.entries=[];save();render();}}
-    if(a==='finish'){if(!state.active.entries.length)return;if(!confirm('Save today’s totals and start a fresh day?'))return;const prior=state.days[state.active.date];const combined=[...(prior?.entries||[]),...state.active.entries];state.days[state.active.date]=snapshot({date:state.active.date,entries:combined});state.active={date:state.active.date,entries:[]};save();showToast('Day saved to your history');render();}
-    if(a==='settings'){modal={type:'settings'};render();}
-    if(a==='close-modal'){if(e.target===b||b.classList.contains('mini-icon')||b.classList.contains('secondary-btn')){modal=null;render();}}
-    if(a==='select-day'){selectedDay=b.dataset.day;render();}
-    if(a==='clear-selection'){selectedDay=null;render();}
-  }));
-  const searchEl=document.querySelector('#food-search');
-  if(searchEl) searchEl.addEventListener('input',e=>{const pos=e.target.selectionStart;search=e.target.value;const list=document.querySelector('.library-list');const foods=state.foods.filter(f=>f.name.toLowerCase().includes(search.toLowerCase()));list.innerHTML=foods.length?foods.map(f=>`<div class="library-row"><div class="food-emoji large">${iconFor(f.name)}</div><div class="log-info"><strong>${esc(f.name)}</strong><small>1 ${esc(f.servingUnit)} · ${fmt(f.values.protein||0)}g protein · ${fmt(f.values.calories||0)} kcal</small></div><button class="mini-icon" data-action="edit-food" data-id="${f.id}">✎</button><button class="mini-icon danger" data-action="delete-food" data-id="${f.id}">×</button></div>`).join(''):'<div class="empty-card"><strong>No foods found</strong></div>';bindActionsOnly();e.target.focus();e.target.setSelectionRange(pos,pos);});
-  const foodForm=document.querySelector('#food-form');
-  if(foodForm) foodForm.addEventListener('submit',e=>{e.preventDefault();const fd=new FormData(foodForm);const values={};for(const n of state.nutrients)values[n.id]=num(fd.get('nutrient-'+n.id));const old=modal.food;const food={id:old?.id||uid(),name:fd.get('name').trim(),servingAmount:num(fd.get('servingAmount')),servingUnit:fd.get('servingUnit').trim(),values};if(old)state.foods=state.foods.map(x=>x.id===old.id?food:x);else state.foods.push(food);save();modal=null;render();showToast(old?'Food updated':'Added to your library');});
-  const nutrientForm=document.querySelector('#nutrient-form');
-  if(nutrientForm) nutrientForm.addEventListener('submit',e=>{e.preventDefault();const fd=new FormData(nutrientForm);const name=fd.get('name').trim();if(state.nutrients.some(n=>n.name.toLowerCase()===name.toLowerCase())){showToast('That nutrient already exists');return;}const id='custom_'+uid().replaceAll('-','').slice(0,8);state.nutrients.push({id,name,unit:fd.get('unit').trim()});state.foods.forEach(f=>f.values[id]=0);save();modal=null;render();showToast('Nutrient added to your tracker');});
-  const adjustForm=document.querySelector('#adjust-form');
-  if(adjustForm) adjustForm.addEventListener('submit',e=>{e.preventDefault();const qty=num(new FormData(adjustForm).get('qty'));state.active.entries=state.active.entries.filter(x=>x.foodId!==modal.foodId);if(qty>0)state.active.entries.push({id:uid(),foodId:modal.foodId,qty});save();modal=null;render();});
-  const settingsForm=document.querySelector('#settings-form');
-  if(settingsForm) settingsForm.addEventListener('submit',e=>{e.preventDefault();state.settings={...(state.settings||{}),proteinTarget:num(new FormData(settingsForm).get('proteinTarget'))};save();modal=null;render();});
-}
-function bindActionsOnly() {
-  document.querySelectorAll('.library-list [data-action]').forEach(b=>b.addEventListener('click',()=>{const a=b.dataset.action,id=b.dataset.id;if(a==='edit-food'){modal={type:'food',food:state.foods.find(x=>x.id===id)};render();}if(a==='delete-food'&&confirm('Delete this food from your library?')){state.foods=state.foods.filter(x=>x.id!==id);save();render();}}));
-}
+const KEY='eatsight-v1', N=['calories','protein','carbs','fat','fibre'], LABEL=['Calories kcal','Protein g','Carbs g','Fat g','Fibre g'];
+const uid=()=>String(Date.now())+Math.random(), val=x=>Number(x)||0, esc=x=>String(x??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const seed=[['Cooked white rice',130,2.7,28.2,.3,.4],['Cooked toor dal',121,6.8,20.5,1.2,5.5],['Whole egg',143,12.6,.7,9.5,0],['Cooking oil',884,0,0,100,0],['Dry soya chunks',345,52,33,.5,13],['Raw peanuts',567,25.8,16.1,49.2,8.5],['Roasted chana',369,22,58,6.7,10.8]].map((a,i)=>({id:'seed'+i,name:a[0],v:a.slice(1),source:'Generic estimate'}));
+const fresh=()=>({foods:seed,recipes:[],meals:[],days:{},entries:[],target:100});
+let s;try{s=Object.assign(fresh(),JSON.parse(localStorage.getItem(KEY)||'{}'))}catch{s=fresh()}
+let page='today',modal='',edit=null,parts=[],photo='';
+const save=()=>localStorage.setItem(KEY,JSON.stringify(s)), find=(arr,id)=>arr.find(x=>x.id===id);
+function calc(type,id,qty){if(type==='food'){let f=find(s.foods,id);return (f?.v||[0,0,0,0,0]).map(x=>x*qty/100)}let obj=find(type==='recipe'?s.recipes:s.meals,id),out=[0,0,0,0,0];if(!obj)return out;obj.parts.forEach(p=>{let a=calc(p.type,p.id,p.qty);out=out.map((x,i)=>x+a[i])});return out.map(x=>x/Math.max(1,obj.servings)*qty)}
+function total(){return s.entries.reduce((a,e)=>a.map((x,i)=>x+calc(e.type,e.id,e.qty)[i]),[0,0,0,0,0])}
+function name(e){return find(e.type==='food'?s.foods:e.type==='recipe'?s.recipes:s.meals,e.id)?.name||'Unknown'}
+function add(type,id,qty){s.entries.push({id:uid(),type,id,qty:qty??(type==='food'?100:1)});save();render()}
+function render(){let t=total(),p=Math.min(100,Math.round(t[1]/s.target*100));let h='<header><b>🍽 eatsight</b><small>YOUR FOOD, UNDERSTOOD</small></header>';
+if(page==='today'){h+='<section class="hero"><small>'+new Date().toDateString()+'</small><h1>Eat with awareness<span>.</span></h1><div class="score"><small>PROTEIN TODAY</small><strong>'+t[1].toFixed(1)+' g</strong><div class="track"><i style="width:'+p+'%"></i></div><small>'+Math.max(0,s.target-t[1]).toFixed(1)+'g to your '+s.target+'g goal</small></div></section><section><h2>Photograph your plate</h2><label class="capture">📷 Take a photo or upload<input id="photo" type="file" accept="image/*" capture="environment"></label>'+(photo?'<img class="preview" src="'+photo+'"><p>Photo selected. AI analysis requires a secure server-side vision service; nothing will be auto-guessed.</p>':'')+'</section><section><h2>Quick log</h2><div class="grid">'+s.foods.slice(0,8).map(f=>'<button data-add="food" data-id="'+f.id+'">＋ '+esc(f.name)+'</button>').join('')+s.recipes.map(f=>'<button data-add="recipe" data-id="'+f.id+'">🥣 '+esc(f.name)+'</button>').join('')+s.meals.map(f=>'<button data-add="meal" data-id="'+f.id+'">🍱 '+esc(f.name)+'</button>').join('')+'</div></section><section><h2>Today’s log</h2>'+(s.entries.map(e=>'<div class="row"><span>'+esc(name(e))+'<small>'+e.qty+(e.type==='food'?' g':' servings')+'</small></span><b>'+calc(e.type,e.id,e.qty)[1].toFixed(1)+'g</b><button data-remove="'+e.id+'">×</button></div>').join('')||'<p>Nothing logged yet.</p>')+'</section><section><h2>Nutrient totals</h2><div class="grid">'+LABEL.map((x,i)=>'<div class="tile">'+x+'<b>'+t[i].toFixed(1)+'</b></div>').join('')+'</div></section><button class="primary wide" data-finish>Save today</button>'}
+if(page==='foods'){h+='<section><h1>Ingredients</h1><button class="primary" data-new="food">＋ Add ingredient</button><input id="search" placeholder="Search foods"></section>'+s.foods.map(f=>'<div class="row"><span>'+esc(f.name)+'<small>'+f.v[0]+' kcal · '+f.v[1]+'g protein /100g</small></span><button data-edit="food" data-id="'+f.id+'">Edit</button></div>').join('')}
+if(page==='recipes'||page==='meals'){let arr=page==='recipes'?s.recipes:s.meals,typ=page==='recipes'?'recipe':'meal';h+='<section><h1>'+ (page==='recipes'?'Recipes':'Meals')+'</h1><p>Save once, log again without rebuilding.</p><button class="primary" data-new="'+typ+'">＋ Create '+typ+'</button></section>'+arr.map(x=>'<div class="row"><span>'+esc(x.name)+'<small>'+calc(typ,x.id,1)[0].toFixed(0)+' kcal · '+calc(typ,x.id,1)[1].toFixed(1)+'g protein / serving</small></span><button data-add="'+typ+'" data-id="'+x.id+'">Log</button><button data-edit="'+typ+'" data-id="'+x.id+'">Edit</button></div>').join('')}
+if(page==='history'){h+='<section><h1>History</h1></section>'+Object.keys(s.days).sort().reverse().map(d=>'<div class="row">'+d+' · '+s.days[d][1].toFixed(1)+'g protein</div>').join('')}
+h+='<nav>'+[['today','Today'],['foods','Foods'],['recipes','Recipes'],['meals','Meals'],['history','History']].map(x=>'<button data-page="'+x[0]+'" class="'+(page===x[0]?'active':'')+'">'+x[1]+'</button>').join('')+'</nav>';
+if(modal==='food'){h+='<div class="back"><form id="foodform" class="modal"><h2>'+ (edit?'Edit':'Add')+' ingredient</h2><label>Name<input name="name" required value="'+esc(edit?.name||'')+'"></label><p>Nutrition per 100g</p><div class="grid">'+LABEL.map((x,i)=>'<label>'+x+'<input name="v'+i+'" type="number" min="0" step="any" value="'+(edit?.v[i]??'')+'" required></label>').join('')+'</div><label>Source<input name="source" value="'+esc(edit?.source||'User entered')+'"></label><button class="primary">Save</button><button type="button" data-close>Cancel</button></form></div>'}
+if(modal==='recipe'||modal==='meal'){let isR=modal==='recipe',arr=isR?s.foods:s.foods.concat(s.recipes),old=edit;h+='<div class="back"><form id="builder" class="modal"><h2>'+(old?'Edit':'Create')+' '+modal+'</h2><label>Name<input name="name" required value="'+esc(old?.name||'')+'"></label><label>Servings<input name="servings" type="number" min="1" value="'+(old?.servings||1)+'"></label><label>Component<select id="part">'+arr.map(x=>'<option value="'+(x.v?'food':'recipe')+':'+x.id+'">'+esc(x.name)+'</option>').join('')+'</select></label><label>Amount '+(isR?'grams':'grams or servings')+'<input id="qty" type="number" min=".1" value="100"></label><button type="button" data-part>Add component</button><div>'+parts.map((x,i)=>'<div class="row">'+esc(name(x))+' · '+x.qty+' <button type="button" data-drop="'+i+'">×</button></div>').join('')+'</div><button class="primary" '+(parts.length?'':'disabled')+'>Save</button><button type="button" data-close>Cancel</button></form></div>'}
+if(modal==='settings')h+='<div class="back"><form id="settings" class="modal"><h2>Protein target</h2><input name="target" type="number" min="1" value="'+s.target+'"><button class="primary">Save</button><button type="button" data-close>Close</button></form></div>';
+document.querySelector('#app').innerHTML=h;bind()}
+function bind(){document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>{page=b.dataset.page;render()});document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>add(b.dataset.add,b.dataset.id));document.querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>{s.entries=s.entries.filter(x=>x.id!==b.dataset.remove);save();render()});document.querySelectorAll('[data-new]').forEach(b=>b.onclick=()=>{modal=b.dataset.new;edit=null;parts=[];render()});document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{modal=b.dataset.edit;edit=find(modal==='food'?s.foods:modal==='recipe'?s.recipes:s.meals,b.dataset.id);parts=edit.parts?.map(x=>({...x}))||[];render()});document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>{modal='';render()});document.querySelectorAll('[data-drop]').forEach(b=>b.onclick=()=>{parts.splice(+b.dataset.drop,1);render()});let p=document.querySelector('#photo');if(p)p.onchange=()=>{photo=URL.createObjectURL(p.files[0]);render()};let f=document.querySelector('#foodform');if(f)f.onsubmit=e=>{e.preventDefault();let d=new FormData(f),o={id:edit?.id||uid(),name:d.get('name'),v:LABEL.map((_,i)=>val(d.get('v'+i))),source:d.get('source')};if(edit)s.foods=s.foods.map(x=>x.id===edit.id?o:x);else s.foods.push(o);save();modal='';render()};let addp=document.querySelector('[data-part]');if(addp)addp.onclick=()=>{let [type,id]=document.querySelector('#part').value.split(':');parts.push({type,id,qty:val(document.querySelector('#qty').value)});render()};let bf=document.querySelector('#builder');if(bf)bf.onsubmit=e=>{e.preventDefault();let d=new FormData(bf),o={id:edit?.id||uid(),name:d.get('name'),servings:val(d.get('servings')),parts:parts.map(x=>({...x}))},arr=modal==='recipe'?'recipes':'meals';if(edit)s[arr]=s[arr].map(x=>x.id===edit.id?o:x);else s[arr].push(o);save();modal='';render()};let sf=document.querySelector('#settings');if(sf)sf.onsubmit=e=>{e.preventDefault();s.target=val(new FormData(sf).get('target'))||100;save();modal='';render()};let q=document.querySelector('#search');if(q)q.oninput=()=>{let v=q.value;document.querySelectorAll('.row').forEach(r=>r.style.display=r.textContent.toLowerCase().includes(v.toLowerCase())?'flex':'none')};let finish=document.querySelector('[data-finish]');if(finish)finish.onclick=()=>{s.days[s.entries.length?new Date().toLocaleDateString('en-CA'):new Date().toLocaleDateString('en-CA')]=total();s.entries=[];save();render()}}
 render();

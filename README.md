@@ -1,22 +1,11 @@
-# Daily Fuel
+# Eatsight
 
-A personal, mobile-first nutrition tracker packaged for Android with Capacitor.
+Separate Android food tracker with app ID `co.mind.eatsight` and storage key `eatsight-v1`.
 
-## Product
-- Maintain a personal food and supplement library with per-serving nutrition.
-- Tap a food to log one serving; adjust the total quantity when needed.
-- Track calories, protein, carbohydrates, fat, fibre, and custom nutrients.
-- Save completed days into a persistent history and review weekly protein trends.
-- Store data locally on the device/browser. No account or backend required.
+- Ingredient library with nutrition per 100g.
+- Recipe builder calculates nutrition from ingredient quantities and servings.
+- Meal builder combines ingredients and saved recipes.
+- Daily log, nutrient totals, protein target and history.
+- Camera/gallery selection UI. AI recognition still needs a secure server-side vision provider; no API key is embedded in the APK.
 
-## Development
-```sh
-npm install
-npm run dev
-```
-
-## Android APK
-The GitHub Actions workflow at `.github/workflows/android-apk.yml` builds an installable debug APK on pushes to `feature/protein-tracker`. Download the `daily-fuel-android-apk` artifact from the successful workflow run.
-
-## Data
-Food library, daily entries, custom nutrient definitions, and the protein target are stored in browser local storage on the device. Export/sync is not part of this first version.
+Seed nutrition values are generic estimates, not verified IFCT records. Confirm source and cooking state; raw, dry and cooked foods differ.
